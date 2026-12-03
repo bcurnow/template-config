@@ -150,6 +150,18 @@ check_ip_addr () {
   return 0
 }
 
+check_ipv6_addr () {
+  local ip=$1
+
+  if ! [[ "${ip}" =~ ^[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,7}$ ]]
+  then
+    echo "Invalid IPv6 address '${ip}'" >&2
+    return 1
+  fi
+
+  return 0
+}
+
 check_ip_prefix () {
   local -i prefix=$1
 
@@ -259,21 +271,42 @@ then
   dns_over_tls=no
 fi
 
-prompt "Enter the first DNS server" dns_server1 check_ip_addr "${dns_server1}"
+# An IPv6-only host is asked for the DNS servers' IPv6 addresses; a dual-stack host for their IPv4
+# addresses, from which the IPv6 ones are built.
+if [ "${ipv4}" = "yes" ]
+then
+  check_dns=check_ip_addr
+  dns_default1="${dns_server1}"
+  dns_default2="${dns_server2}"
+else
+  check_dns=check_ipv6_addr
+  dns_default1=$(ipv6_encode "${ula_prefix}" "${dns_server1}" "${dns_vlan}")
+  dns_default2=$(ipv6_encode "${ula_prefix}" "${dns_server2}" "${dns_vlan}")
+fi
+
+prompt "Enter the first DNS server" dns_server1_input "${check_dns}" "${dns_default1}"
 if [ "${dns_over_tls}" = "yes" ]
 then
   prompt "Enter the first DNS server's hostname (used to validate its TLS certificate)" dns_server1_hostname check_yes "ns1.${domain}"
 fi
 
-prompt "Enter the second DNS server" dns_server2 check_ip_addr "${dns_server2}"
+prompt "Enter the second DNS server" dns_server2_input "${check_dns}" "${dns_default2}"
 if [ "${dns_over_tls}" = "yes" ]
 then
   prompt "Enter the second DNS server's hostname (used to validate its TLS certificate)" dns_server2_hostname check_yes "ns2.${domain}"
 fi
 
 ipv6_addr=$(ipv6_encode "${ula_prefix}" "${ip_addr}" "${vlan}")
-dns_server1_v6=$(ipv6_encode "${ula_prefix}" "${dns_server1}" "${dns_vlan}")
-dns_server2_v6=$(ipv6_encode "${ula_prefix}" "${dns_server2}" "${dns_vlan}")
+if [ "${ipv4}" = "yes" ]
+then
+  dns_server1="${dns_server1_input}"
+  dns_server2="${dns_server2_input}"
+  dns_server1_v6=$(ipv6_encode "${ula_prefix}" "${dns_server1}" "${dns_vlan}")
+  dns_server2_v6=$(ipv6_encode "${ula_prefix}" "${dns_server2}" "${dns_vlan}")
+else
+  dns_server1_v6="${dns_server1_input}"
+  dns_server2_v6="${dns_server2_input}"
+fi
 
 # IPv6 first: systemd-resolved queries one server at a time, starting with the first listed, so
 # the IPv4 addresses are only used if the IPv6 ones stop answering.
