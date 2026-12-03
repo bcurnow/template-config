@@ -33,8 +33,8 @@ scripts are never fetched by the guest itself:
 - **templatize.sh** - run on the golden VM before converting it to a template. Clears the
   machine-id, SSH host keys, package caches, user history/SSH state, logs, DHCP leases, and the
   systemd random seed, then sets a placeholder network config and shuts the VM down. The
-  placeholder config is dual-stack with static addresses: an IPv4 address and a ULA address
-  built by the convention below, each with its own gateway. It sets `IPv6AcceptRA=no` because the
+  placeholder config is IPv6 only: a static ULA address built by the convention below, with a
+  static gateway. It sets `IPv6AcceptRA=no` because the
   template has no machine-id at this point and accepting the router's RA would trigger a DHCPv6
   client that needs one to generate a DUID.
 
@@ -49,9 +49,9 @@ scripts are never fetched by the guest itself:
   `misc/proxmox/machine-id-boot-entry-plan.md` for the full writeup. If you're adapting these
   scripts for a different template build pipeline, make sure whatever builds your golden image
   does the same before its first `kernel-install add`.
-- **config.sh** - run as root on a freshly cloned VM. Interactively prompts for hostname, IPv4
-  address/prefix/VLAN/gateway, DNS, and the IPv6 ULA prefix (see below), writes the network config
-  (IPv4 and IPv6), regenerates the machine-id and SSH host keys, and reboots.
+- **config.sh** - run as root on a freshly cloned VM. Interactively prompts for hostname, whether
+  the host is IPv6 only (the default), address, VLAN, IPv4 gateway (dual-stack only), DNS, and the IPv6 ULA prefix (see
+  below), writes the network config, regenerates the machine-id and SSH host keys, and reboots.
 - **push-scripts.sh** - run from your workstation to scp the current `templatize.sh`/`config.sh`
   onto a target VM's `/opt/template-config` (defaults to `debian-template`). See "Getting these
   scripts onto a VM" above - not fetched by `build-debian-template.sh`, never ends up on a
@@ -64,25 +64,26 @@ scripts are never fetched by the guest itself:
 
 ## IPv6 addressing convention
 
-Every host gets a static IPv6 address in addition to its static IPv4 address, built by encoding
-the IPv4 octets and VLAN tag directly into an IPv6 ULA (Unique Local Address, RFC 4193) prefix for
-readability:
+Every host gets a static IPv6 address, built by encoding
+IPv4-style octets and VLAN tag directly into an IPv6 ULA (Unique Local Address, RFC 4193) prefix for
+readability. An IPv6-only host still picks its octets this way; a dual-stack host also gets them as
+its IPv4 address:
 
 ```
 <ULA prefix>:<VLAN tag>:<octet1>:<octet2>:<octet3>:<octet4>
 ```
 
 For example, with the ULA prefix `fdc1:e344:ba0a` (my own network's prefix, used as the default
-below), `10.2.12.100` on VLAN `12` becomes `fdc1:e344:ba0a:12:10:2:12:100`. The gateway uses the same
-encoding as the host's own address (same VLAN, IPv4 gateway's octets), since a default gateway
-must be on-link with the host's own prefix. DNS servers always use VLAN `1`, regardless of which
+below), `10.2.12.100` on VLAN `12` becomes `fdc1:e344:ba0a:12:10:2:12:100`. A configured host
+takes its IPv6 default route from router advertisements. The template placeholder ignores those,
+so it has a static gateway, encoded the same way as its address. DNS servers always use VLAN `5`, regardless of which
 VLAN the host itself is on.
 
 **The ULA prefix is private to my network and must not be reused elsewhere** - a ULA prefix is
 meant to be randomly generated so that two networks are unlikely to collide if ever connected
 (e.g. generate your own at https://www.unique-local-ipv6.com/). `config.sh` prompts for the ULA
 prefix (defaulting to mine, for my own convenience - override it if you're not me) along with the
-IPv4 address, gateway, and VLAN tag, and computes the IPv6 values automatically. `templatize.sh`
-holds its own settings as variables (`ulaPrefix`, `templateIp`, `templateVlan`, `dnsServer1`,
+address and VLAN tag, and computes the IPv6 values automatically. `templatize.sh`
+holds its own settings as variables (`ulaPrefix`, `templateOctets`, `templateVlan`, `dnsServer1`,
 `domain`, etc.) near the top of the file with a comment marking them as network-specific - edit
 them there before running.

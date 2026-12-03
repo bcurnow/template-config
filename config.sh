@@ -232,12 +232,25 @@ dns_vlan=5
 ula_prefix=fdc1:e344:ba0a
 
 prompt "Enter the new hostname" hostname
-prompt "Enter the new IP address" ip_addr check_ip_addr
-prompt "Enter the IP prefix length" ip_prefix check_ip_prefix "24"
+ipv4=no
+if ! confirm "Is this an IPv6-only host?"
+then
+  ipv4=yes
+fi
+
+# The IPv6 addresses are built from IPv4-style octets even on an IPv6-only host.
+prompt "Enter the new IP address (IPv4 form)" ip_addr check_ip_addr
+if [ "${ipv4}" = "yes" ]
+then
+  prompt "Enter the IP prefix length" ip_prefix check_ip_prefix "24"
+fi
 prompt "Enter the VLAN tag for this network" vlan check_vlan
 prompt "Enter the link MTU (9000 only if every host on this VLAN can do jumbo frames)" mtu check_mtu "1500"
 prompt "Enter the IPv6 ULA prefix" ula_prefix check_ula_prefix "${ula_prefix}"
-prompt "Enter the gatway address" gateway check_ip_addr "${gateway}"
+if [ "${ipv4}" = "yes" ]
+then
+  prompt "Enter the IPv4 gateway address" gateway check_ip_addr "${gateway}"
+fi
 prompt "Enter the DNS search domain" domain check_yes "${domain}"
 
 dns_over_tls=yes
@@ -267,31 +280,44 @@ dns_server2_v6=$(ipv6_encode "${ula_prefix}" "${dns_server2}" "${dns_vlan}")
 if [ "${dns_over_tls}" = "yes" ]
 then
   dns_lines="DNS=${dns_server1_v6}#${dns_server1_hostname}
-DNS=${dns_server2_v6}#${dns_server2_hostname}
-DNS=${dns_server1}#${dns_server1_hostname}
+DNS=${dns_server2_v6}#${dns_server2_hostname}"
+  ipv4_dns_lines="DNS=${dns_server1}#${dns_server1_hostname}
 DNS=${dns_server2}#${dns_server2_hostname}"
   dns_over_tls_line="DNSOverTLS=yes"
 else
   dns_lines="DNS=${dns_server1_v6}
-DNS=${dns_server2_v6}
-DNS=${dns_server1}
+DNS=${dns_server2_v6}"
+  ipv4_dns_lines="DNS=${dns_server1}
 DNS=${dns_server2}"
   dns_over_tls_line=""
+fi
+
+if [ "${ipv4}" = "yes" ]
+then
+  address_lines="Address=${ip_addr}/${ip_prefix}
+Address=${ipv6_addr}/64"
+  gateway_lines="Gateway=${gateway}"
+  dns_lines="${dns_lines}
+${ipv4_dns_lines}"
+  ipv4_summary="${ip_addr}/${ip_prefix}, gateway ${gateway}"
+else
+  address_lines="Address=${ipv6_addr}/64"
+  gateway_lines=""
+  ipv4_summary="none"
 fi
 
 cat <<EOF
 ---------------------------------------------------------------------------
 New VM Config:
-  IP Address: ${ip_addr}/${ip_prefix}
+  IPv4: ${ipv4_summary}
   IPv6 Address: ${ipv6_addr}/64
   VLAN: ${vlan}
   MTU: ${mtu}
   IPv6 ULA Prefix: ${ula_prefix}
-  Gateway: ${gateway}
+  IPv6 Gateway: from router advertisements
   Hostname: ${hostname}
   DNS Servers:
-    ${dns_server1} / ${dns_server1_v6}
-    ${dns_server2} / ${dns_server2_v6}
+${dns_lines}
   DNS Search Domain: ${domain}
   DNS-over-TLS: ${dns_over_tls}
 ---------------------------------------------------------------------------
@@ -312,14 +338,19 @@ MTUBytes=${mtu}
 
 "
   mtu_lines="IPv6MTUBytes=${mtu}"
-  ra_lines="
-[IPv6AcceptRA]
-UseMTU=no"
+  ra_mtu_line="UseMTU=no"
 else
   link_lines=""
   mtu_lines=""
-  ra_lines=""
+  ra_mtu_line=""
 fi
+
+# Router advertisements are accepted for the global address. Their DNS servers are ignored: the
+# servers are configured above, and advertised ones carry no TLS server name.
+ra_lines="
+[IPv6AcceptRA]
+UseDNS=no
+${ra_mtu_line}"
 
 echo "Creating network config for ens18"
 cat <<EOF > /etc/systemd/network/10-ens18.network
@@ -328,11 +359,10 @@ Name=ens18
 
 ${link_lines}[Network]
 ${mtu_lines}
-Address=${ip_addr}/${ip_prefix}
-Address=${ipv6_addr}/64
+${address_lines}
 ${dns_lines}
 Domains=${domain}
-Gateway=${gateway}
+${gateway_lines}
 ${dns_over_tls_line}
 ${ra_lines}
 EOF

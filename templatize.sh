@@ -49,9 +49,6 @@ ansibleAuthorizedKey="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICr9R4/zGU4rw1C1+MgWLy
 
 # The following network settings reflect my own network. If you're using this script outside of
 # it, change these values to match your own network before running it.
-templateIp=10.2.12.224
-templatePrefix=24
-templateGateway=10.2.12.1
 templateVlan=12
 dnsServer1=10.2.5.10
 dnsServer2=10.2.5.11
@@ -61,12 +58,16 @@ domain=internal.curnowtopia.com
 # Private ULA prefix (see README.md, "IPv6 addressing convention"); generate your own
 ulaPrefix=fdc1:e344:ba0a
 
+# The template is IPv6 only. These IPv4-style values are only used to build the ULAs.
+templateOctets=10.2.12.224
+templateGatewayOctets=10.2.12.1
+
 # Same encoding as config.sh's ipv6_encode: <ULA prefix>:<VLAN tag>:<IPv4 octets separated by colons>
 ipv6Encode () {
   echo "${ulaPrefix}:${2}:${1//./:}"
 }
-templateIpv6=$(ipv6Encode "${templateIp}" "${templateVlan}")
-templateGatewayIpv6=$(ipv6Encode "${templateGateway}" "${templateVlan}")
+templateIpv6=$(ipv6Encode "${templateOctets}" "${templateVlan}")
+templateGatewayIpv6=$(ipv6Encode "${templateGatewayOctets}" "${templateVlan}")
 dnsServer1Ipv6=$(ipv6Encode "${dnsServer1}" "${dnsVlan}")
 dnsServer2Ipv6=$(ipv6Encode "${dnsServer2}" "${dnsVlan}")
 
@@ -99,14 +100,10 @@ EOF
 Name=ens18
 
 [Network]
-Address=${templateIp}/${templatePrefix}
 Address=${templateIpv6}/64
 DNS=${dnsServer1Ipv6}#ns1.${domain}
 DNS=${dnsServer2Ipv6}#ns2.${domain}
-DNS=${dnsServer1}#ns1.${domain}
-DNS=${dnsServer2}#ns2.${domain}
 Domains=${domain}
-Gateway=${templateGateway}
 Gateway=${templateGatewayIpv6}
 DNSOverTLS=yes
 
